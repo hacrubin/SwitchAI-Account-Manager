@@ -51,7 +51,7 @@ export function ConfirmDialog({
         </div>
         <div className="confirm-dialog-body">
           <p id="confirm-dialog-message" className="allow-select">{message}</p>
-          {error && <p role="alert" className="text-sm text-red-400 mt-3">{error}</p>}
+          {error && <p role="alert" className="text-sm status-text-danger mt-3">{error}</p>}
         </div>
         <div className="confirm-dialog-footer">
           <button

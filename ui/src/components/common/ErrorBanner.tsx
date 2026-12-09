@@ -14,7 +14,7 @@ export function ErrorBanner({ message, onDismiss }: ErrorBannerProps) {
       aria-atomic="true"
     >
       <div className="flex items-center gap-2.5 min-w-0 flex-1">
-        <AlertCircle size={15} className="shrink-0 text-red-400" aria-hidden="true" />
+        <AlertCircle size={15} className="shrink-0 status-text-danger" aria-hidden="true" />
         <span className="error-banner-message">{message}</span>
       </div>
       <button

@@ -41,5 +41,8 @@ export function settingsPatch(previous: AppSettings, next: AppSettings): Setting
   if (previous.privacyMode !== next.privacyMode && next.privacyMode !== undefined) {
     patch.privacyMode = next.privacyMode
   }
+  if (previous.theme !== next.theme && next.theme !== undefined) {
+    patch.theme = next.theme
+  }
   return patch
 }

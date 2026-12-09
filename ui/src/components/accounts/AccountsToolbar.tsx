@@ -91,7 +91,7 @@ export function AccountsToolbar({
           <div className="relative inline-flex items-center" ref={dropdownRef}>
             <button
               type="button"
-              className="h-9 px-3.5 rounded-lg bg-ag-primary text-white text-xs font-semibold hover:bg-blue-600 active:bg-blue-700 active:scale-[0.98] inline-flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed disabled:active:scale-100 transition-all shadow-sm cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+              className="toolbar-btn-primary"
               onClick={() => {
                 if (accountActionBusy) return
                 setDropdownOpen((prev) => !prev)
@@ -123,24 +123,24 @@ export function AccountsToolbar({
             </button>
 
             <div
-              className="account-add-menu absolute left-0 top-[calc(100%+6px)] z-50 min-w-[270px] rounded-xl border border-white/[0.08] bg-[#0c1017]/95 backdrop-blur-md shadow-2xl p-1.5 flex flex-col gap-1 origin-top-left"
+              className="account-add-menu"
               role="menu"
               inert={!dropdownOpen || accountActionBusy}
             >
               <button
                 type="button"
                 role="menuitem"
-                className="flex items-start gap-2.5 p-2 rounded-lg text-left hover:bg-white/[0.08] focus-visible:bg-white/[0.08] focus-visible:outline-none active:bg-white/[0.12] active:scale-[0.99] transition-all cursor-pointer group select-none"
+                className="account-add-menu-item"
                 onClick={() => {
                   setDropdownOpen(false)
                   onAddAccount()
                 }}
               >
-                <div className="p-1.5 rounded-md bg-blue-500/10 text-blue-400 group-hover:bg-blue-500/20 group-hover:text-blue-300 transition-colors mt-0.5 shrink-0">
+                <div className="account-add-menu-icon account-add-menu-icon-primary">
                   <LogIn size={15} />
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-xs font-semibold text-ag-text group-hover:text-white">
+                  <span className="account-add-menu-title">
                     {isGoogle ? 'Sign in with Google' : 'Sign in with ChatGPT'}
                   </span>
                   <span className="text-[11px] text-ag-muted leading-snug">
@@ -152,17 +152,17 @@ export function AccountsToolbar({
               <button
                 type="button"
                 role="menuitem"
-                className="flex items-start gap-2.5 p-2 rounded-lg text-left hover:bg-white/[0.08] focus-visible:bg-white/[0.08] focus-visible:outline-none active:bg-white/[0.12] active:scale-[0.99] transition-all cursor-pointer group select-none"
+                className="account-add-menu-item"
                 onClick={() => {
                   setDropdownOpen(false)
                   handleImport()
                 }}
               >
-                <div className="p-1.5 rounded-md bg-emerald-500/10 text-emerald-400 group-hover:bg-emerald-500/20 group-hover:text-emerald-300 transition-colors mt-0.5 shrink-0">
+                <div className="account-add-menu-icon account-add-menu-icon-success">
                   <ArrowDownToLine size={15} />
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-xs font-semibold text-ag-text group-hover:text-white">
+                  <span className="account-add-menu-title">
                     Import current session
                   </span>
                   <span className="text-[11px] text-ag-muted leading-snug">
@@ -177,7 +177,7 @@ export function AccountsToolbar({
         ) : (
           <button
             type="button"
-            className="h-9 px-3.5 rounded-lg bg-ag-primary text-white text-xs font-semibold hover:bg-blue-600 active:bg-blue-700 active:scale-[0.98] inline-flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed disabled:active:scale-100 transition-all shadow-sm cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            className="toolbar-btn-primary"
             onClick={onAddAccount}
             disabled={accountActionBusy}
             title={isGoogle ? 'Add a Gemini account' : 'Add a ChatGPT account'}
@@ -193,7 +193,7 @@ export function AccountsToolbar({
 
         {addingAccount && (
           <button
-            className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-ag-border text-ag-muted hover:text-ag-text hover:bg-ag-surface hover:border-white/20 active:scale-95 active:bg-ag-surface/80 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ag-primary"
+            className="toolbar-btn-secondary toolbar-btn-icon"
             onClick={onCancelAddAccount}
             title="Cancel"
             aria-label="Cancel"
@@ -205,7 +205,7 @@ export function AccountsToolbar({
 
         <button
           type="button"
-          className="h-9 px-3.5 rounded-lg border border-ag-border text-xs font-medium text-ag-text hover:bg-ag-surface hover:border-white/20 hover:text-white active:scale-[0.98] active:bg-ag-surface/80 inline-flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-ag-border disabled:hover:bg-transparent disabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ag-primary select-none"
+          className="toolbar-btn-secondary"
           onClick={onRefreshAll}
           disabled={providerRefreshing || accountCount === 0}
         >
@@ -264,7 +264,7 @@ export function AccountsToolbar({
           <span
             className={`w-1.5 h-1.5 rounded-full ${
               !appSettings.autoRefreshEnabled
-                ? 'bg-zinc-600'
+                ? 'status-dot-idle'
                 : autoRefreshStatus?.inFlight
                   ? 'bg-ag-primary'
                   : 'bg-ag-success'

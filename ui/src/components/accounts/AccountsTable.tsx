@@ -16,7 +16,7 @@ import {
   verticalListSortingStrategy
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ArrowDownToLine, Loader2, LogIn, Sparkles, UserPlus, Users } from 'lucide-react'
+import { ArrowDownToLine, Loader2, LogIn, UserPlus, Users } from 'lucide-react'
 import type { Account, AccountProvider, AccountTag } from '../../types'
 import type { AccountRefreshNotice } from '../../utils/accountFeedback'
 import { AccountCard } from './AccountCard'
@@ -89,8 +89,8 @@ function AccountsEmptyState({
   if (accountCount === 0) {
     return (
       <div className="accounts-empty py-16 px-6 text-center flex flex-col items-center justify-center max-w-md mx-auto" role="status">
-        <div className="w-12 h-12 rounded-2xl bg-ag-surface border border-ag-border flex items-center justify-center text-ag-primary mb-4 shadow-sm">
-          {isGoogle ? <Sparkles size={22} /> : <Users size={22} />}
+        <div className="w-11 h-11 rounded-lg bg-ag-surface border border-ag-border flex items-center justify-center text-ag-primary mb-4">
+          <Users size={20} />
         </div>
         <h3 className="text-base font-semibold text-ag-text mb-1.5">
           {isGoogle ? 'No Gemini accounts added yet' : 'No ChatGPT accounts added yet'}
@@ -103,7 +103,7 @@ function AccountsEmptyState({
         <div className="flex items-center gap-2.5 flex-wrap justify-center">
           <button
             type="button"
-            className="h-9 px-4 rounded-lg bg-ag-primary text-white text-xs font-semibold hover:bg-blue-600 inline-flex items-center gap-2 disabled:opacity-60 transition-all shadow-sm cursor-pointer"
+            className="toolbar-btn-primary"
             onClick={onAddAccount}
             disabled={addingAccount || importingSession}
           >
@@ -117,7 +117,7 @@ function AccountsEmptyState({
           {onImportSession && (
             <button
               type="button"
-              className="h-9 px-4 rounded-lg bg-ag-surface border border-ag-border text-ag-text text-xs font-semibold hover:bg-white/[0.06] inline-flex items-center gap-2 disabled:opacity-60 transition-all shadow-sm cursor-pointer"
+              className="toolbar-btn-secondary"
               onClick={onImportSession}
               disabled={addingAccount || importingSession}
             >

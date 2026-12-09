@@ -24,7 +24,9 @@ use crate::providers::gemini::quota::fetch_gemini_quota;
 use crate::quota::fetch_quota;
 use crate::storage::persist_app_data;
 use crate::subscription::{fetch_subscription_info, next_subscription_check};
-use crate::token_utils::{extract_account_id, extract_email};
+use crate::token_utils::{
+    codex_identity_matches, extract_account_id, extract_email, normalized_identity_field,
+};
 
 pub const OAUTH_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 pub const OAUTH_ISSUER: &str = "https://auth.openai.com";
@@ -272,6 +274,73 @@ async fn exchange_code_for_tokens(
     })
 }
 
+fn find_existing_codex_account(
+    accounts: &[Account],
+    email: Option<&str>,
+    account_id: Option<&str>,
+) -> Option<usize> {
+    let incoming_id = normalized_identity_field(account_id);
+    let incoming_email = normalized_identity_field(email);
+
+    match (incoming_id, incoming_email) {
+        (Some(id), Some(email)) => accounts
+            .iter()
+            .position(|account| {
+                account.provider == AccountProvider::Codex
+                    && normalized_identity_field(account.account_id.as_deref()) == Some(id)
+                    && normalized_identity_field(account.email.as_deref())
+                        .is_some_and(|existing| existing.eq_ignore_ascii_case(email))
+            })
+            .or_else(|| {
+                accounts.iter().position(|account| {
+                    account.provider == AccountProvider::Codex
+                        && normalized_identity_field(account.account_id.as_deref()) == Some(id)
+                        && normalized_identity_field(account.email.as_deref()).is_none()
+                })
+            }),
+        (Some(id), None) => {
+            let matches: Vec<usize> = accounts
+                .iter()
+                .enumerate()
+                .filter(|(_, account)| {
+                    account.provider == AccountProvider::Codex
+                        && normalized_identity_field(account.account_id.as_deref()) == Some(id)
+                })
+                .map(|(index, _)| index)
+                .collect();
+            matches
+                .iter()
+                .copied()
+                .find(|&index| {
+                    normalized_identity_field(accounts[index].email.as_deref()).is_none()
+                })
+                .or_else(|| (matches.len() == 1).then_some(matches[0]))
+        }
+        (None, Some(email)) => accounts
+            .iter()
+            .position(|account| {
+                account.provider == AccountProvider::Codex
+                    && normalized_identity_field(account.account_id.as_deref()).is_none()
+                    && normalized_identity_field(account.email.as_deref())
+                        .is_some_and(|existing| existing.eq_ignore_ascii_case(email))
+            })
+            .or_else(|| {
+                let matches: Vec<usize> = accounts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, account)| {
+                        account.provider == AccountProvider::Codex
+                            && normalized_identity_field(account.email.as_deref())
+                                .is_some_and(|existing| existing.eq_ignore_ascii_case(email))
+                    })
+                    .map(|(index, _)| index)
+                    .collect();
+                (matches.len() == 1).then_some(matches[0])
+            }),
+        (None, None) => None,
+    }
+}
+
 fn upsert_account(
     data: &mut AppData,
     tokens: Tokens,
@@ -279,11 +348,8 @@ fn upsert_account(
     account_id: Option<String>,
 ) -> Account {
     let now = now_ts();
-    let existing = data.accounts.iter().position(|account| {
-        account.provider == AccountProvider::Codex
-            && (account_id.is_some() && account.account_id == account_id
-                || email.is_some() && account.email == email)
-    });
+    let existing =
+        find_existing_codex_account(&data.accounts, email.as_deref(), account_id.as_deref());
 
     if let Some(index) = existing {
         let account = &mut data.accounts[index];
@@ -292,8 +358,12 @@ fn upsert_account(
         account.token_health = TokenHealth::healthy();
         account.quota_next_refresh_at = None;
         account.quota_refresh_failures = 0;
-        account.email = email;
-        account.account_id = account_id;
+        if normalized_identity_field(email.as_deref()).is_some() {
+            account.email = email;
+        }
+        if normalized_identity_field(account_id.as_deref()).is_some() {
+            account.account_id = account_id;
+        }
         account.last_login_at = now;
         account.last_error = None;
         return account.clone();
@@ -332,32 +402,48 @@ fn account_identity_matches(
     email: Option<&str>,
     account_id: Option<&str>,
 ) -> bool {
-    if let (Some(expected_id), Some(actual_id)) = (
-        expected
-            .account_id
-            .as_deref()
-            .filter(|value| !value.trim().is_empty()),
-        account_id.filter(|value| !value.trim().is_empty()),
-    ) {
-        return expected_id == actual_id;
-    }
-
-    expected
-        .email
-        .as_deref()
-        .filter(|value| !value.trim().is_empty())
-        .zip(email.filter(|value| !value.trim().is_empty()))
-        .is_some_and(|(expected_email, actual_email)| {
-            expected_email.eq_ignore_ascii_case(actual_email)
-        })
+    codex_identity_matches(
+        expected.account_id.as_deref(),
+        expected.email.as_deref(),
+        account_id,
+        email,
+    )
 }
 
-fn authenticated_account_label(email: Option<&str>, account_id: Option<&str>) -> String {
-    email
-        .filter(|value| !value.trim().is_empty())
-        .or_else(|| account_id.filter(|value| !value.trim().is_empty()))
-        .unwrap_or("unknown account")
-        .to_string()
+fn authenticated_account_label(
+    email: Option<&str>,
+    account_id: Option<&str>,
+    include_workspace: bool,
+) -> String {
+    let email = normalized_identity_field(email);
+    let account_id = normalized_identity_field(account_id);
+    match (email, account_id, include_workspace) {
+        (Some(email), Some(account_id), true) => format!("{email} (workspace {account_id})"),
+        (Some(email), _, _) => email.to_string(),
+        (None, Some(account_id), _) => account_id.to_string(),
+        (None, None, _) => "unknown account".to_string(),
+    }
+}
+
+fn relogin_mismatch(target: &Account, email: Option<&str>, account_id: Option<&str>) -> AppError {
+    let same_email = match (
+        normalized_identity_field(target.email.as_deref()),
+        normalized_identity_field(email),
+    ) {
+        (Some(expected_email), Some(actual_email)) => {
+            expected_email.eq_ignore_ascii_case(actual_email)
+        }
+        _ => false,
+    };
+    AppError::msg(format!(
+        "Re-login account mismatch: expected {}, but OAuth authenticated {}. No account was changed.",
+        authenticated_account_label(
+            target.email.as_deref(),
+            target.account_id.as_deref(),
+            same_email,
+        ),
+        authenticated_account_label(email, account_id, same_email)
+    ))
 }
 
 pub fn save_authenticated_account(
@@ -377,11 +463,11 @@ pub fn save_authenticated_account(
             .ok_or_else(|| AppError::msg("Codex re-login target account no longer exists"))?;
 
         if !account_identity_matches(target, email.as_deref(), account_id.as_deref()) {
-            return Err(AppError::msg(format!(
-                "Re-login account mismatch: expected {}, but OAuth authenticated {}. No account was changed.",
-                authenticated_account_label(target.email.as_deref(), target.account_id.as_deref()),
-                authenticated_account_label(email.as_deref(), account_id.as_deref())
-            )));
+            return Err(relogin_mismatch(
+                target,
+                email.as_deref(),
+                account_id.as_deref(),
+            ));
         }
 
         let now = now_ts();
@@ -506,14 +592,11 @@ pub async fn complete_oauth_code(
                 .find(|account| account.id == target_account_id)
                 .ok_or_else(|| AppError::msg("Re-login target account no longer exists"))?;
             if !account_identity_matches(target, email.as_deref(), account_id.as_deref()) {
-                return Err(AppError::msg(format!(
-                    "Re-login account mismatch: expected {}, but OAuth authenticated {}. No account was changed.",
-                    authenticated_account_label(
-                        target.email.as_deref(),
-                        target.account_id.as_deref()
-                    ),
-                    authenticated_account_label(email.as_deref(), account_id.as_deref())
-                )));
+                return Err(relogin_mismatch(
+                    target,
+                    email.as_deref(),
+                    account_id.as_deref(),
+                ));
             }
         }
 
@@ -538,7 +621,9 @@ pub async fn complete_oauth_code(
                 let data = lock_data(shared)?;
                 target_account_id
                     .as_deref()
-                    .and_then(|target_id| data.accounts.iter().find(|account| account.id == target_id))
+                    .and_then(|target_id| {
+                        data.accounts.iter().find(|account| account.id == target_id)
+                    })
                     .and_then(|account| account.subscription_endpoint_hint.clone())
             };
             let subscription_result = fetch_subscription_info(
@@ -573,7 +658,9 @@ pub async fn complete_oauth_code(
                         token_expires_at,
                         email,
                         account_id,
-                        gemini_discovery.as_ref().and_then(|check| check.project_id.clone()),
+                        gemini_discovery
+                            .as_ref()
+                            .and_then(|check| check.project_id.clone()),
                         target_account_id.as_deref(),
                     )?
                 } else {
@@ -596,8 +683,11 @@ pub async fn complete_oauth_code(
                 }
                 match quota_result {
                     Ok(quota) => {
-                        if flow_provider == AccountProvider::Codex && let Some(plan_type) = quota.plan_type.as_ref() {
-                            account_mut.subscription_plan = Some(crate::subscription::plan_code_label(plan_type));
+                        if flow_provider == AccountProvider::Codex
+                            && let Some(plan_type) = quota.plan_type.as_ref()
+                        {
+                            account_mut.subscription_plan =
+                                Some(crate::subscription::plan_code_label(plan_type));
                             account_mut.subscription_detected_at = Some(now_ts());
                         }
                         account_mut.quota = Some(quota);
@@ -609,7 +699,13 @@ pub async fn complete_oauth_code(
                             account_mut.token_health =
                                 TokenHealth::needs_relogin(err.user_message());
                         } else if flow_provider == AccountProvider::Gemini
-                            && matches!(err, AppError::RemoteHttp { status: 500..=599, .. })
+                            && matches!(
+                                err,
+                                AppError::RemoteHttp {
+                                    status: 500..=599,
+                                    ..
+                                }
+                            )
                         {
                             account_mut.token_health = TokenHealth::warning(
                                 TokenHealthStatus::ServerError,
@@ -628,7 +724,10 @@ pub async fn complete_oauth_code(
                         account_mut.subscription_expires_at,
                         &subscription_result,
                     ));
-                    crate::refresh_service::apply_subscription_result(account_mut, &subscription_result);
+                    crate::refresh_service::apply_subscription_result(
+                        account_mut,
+                        &subscription_result,
+                    );
                     if let Err(error) = subscription_result {
                         log::warn!(
                             "Subscription auto-detect failed after OAuth for {}: {}",
@@ -701,7 +800,8 @@ pub async fn complete_oauth_code(
             flow.updated_at = now_ts();
             flow.terminal_at = Some(flow.updated_at);
             outcome
-        }).await?;
+        })
+        .await?;
 
         crate::tray_dashboard::emit_state_changed(shared, "accounts", vec![account.id.clone()]);
         crate::auto_refresh::notify_schedule_changed(shared);
@@ -806,19 +906,82 @@ mod tests {
     }
 
     #[test]
-    fn relogin_identity_prefers_stable_account_id() {
-        let target = account(Some("account-a"), Some("same@example.com"));
+    fn relogin_identity_requires_matching_workspace_and_member() {
+        let target = account(Some("team-workspace"), Some("alice@example.com"));
 
         assert!(account_identity_matches(
             &target,
-            Some("changed@example.com"),
-            Some("account-a")
+            Some("ALICE@example.com"),
+            Some("team-workspace")
+        ));
+        assert!(account_identity_matches(
+            &target,
+            None,
+            Some("team-workspace")
         ));
         assert!(!account_identity_matches(
             &target,
-            Some("same@example.com"),
-            Some("account-b")
+            Some("bob@example.com"),
+            Some("team-workspace")
         ));
+        assert!(!account_identity_matches(
+            &target,
+            Some("alice@example.com"),
+            Some("personal-workspace")
+        ));
+    }
+
+    #[test]
+    fn upsert_keeps_plus_team_same_email_and_same_team_different_members_separate() {
+        let mut data = AppData::default();
+        let make_tokens = |label: &str| Tokens {
+            id_token: format!("id-{label}"),
+            access_token: format!("access-{label}"),
+            refresh_token: format!("refresh-{label}"),
+        };
+
+        let alice_plus = save_authenticated_account(
+            &mut data,
+            make_tokens("alice-plus"),
+            Some("alice@example.com".to_string()),
+            Some("ws-plus-alice".to_string()),
+            None,
+        )
+        .expect("save alice plus");
+        let alice_team = save_authenticated_account(
+            &mut data,
+            make_tokens("alice-team"),
+            Some("alice@example.com".to_string()),
+            Some("ws-team-shared".to_string()),
+            None,
+        )
+        .expect("save alice team");
+        let bob_team = save_authenticated_account(
+            &mut data,
+            make_tokens("bob-team"),
+            Some("bob@example.com".to_string()),
+            Some("ws-team-shared".to_string()),
+            None,
+        )
+        .expect("save bob team");
+
+        assert_eq!(data.accounts.len(), 3);
+        assert_ne!(alice_plus.id, alice_team.id);
+        assert_ne!(alice_team.id, bob_team.id);
+
+        let updated_alice_team = save_authenticated_account(
+            &mut data,
+            make_tokens("alice-team-v2"),
+            Some("ALICE@example.com".to_string()),
+            Some("ws-team-shared".to_string()),
+            None,
+        )
+        .expect("update alice team");
+        assert_eq!(data.accounts.len(), 3);
+        assert_eq!(updated_alice_team.id, alice_team.id);
+        assert_eq!(data.accounts[0].tokens.access_token, "access-alice-plus");
+        assert_eq!(data.accounts[1].tokens.access_token, "access-alice-team-v2");
+        assert_eq!(data.accounts[2].tokens.access_token, "access-bob-team");
     }
 
     #[test]
@@ -864,6 +1027,21 @@ mod tests {
             data.accounts[0].tokens.access_token,
             original_tokens.access_token
         );
+
+        let same_email_other_workspace = save_authenticated_account(
+            &mut data,
+            Tokens {
+                id_token: "ws-id".to_string(),
+                access_token: "ws-access".to_string(),
+                refresh_token: "ws-refresh".to_string(),
+            },
+            Some("a@example.com".to_string()),
+            Some("account-team".to_string()),
+            Some("target"),
+        );
+        let error = same_email_other_workspace.expect_err("workspace mismatch must fail");
+        assert!(error.user_message().contains("workspace account-a"));
+        assert!(error.user_message().contains("workspace account-team"));
     }
 
     #[test]

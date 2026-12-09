@@ -120,10 +120,16 @@ pub struct AppSettingsDto {
     pub privacy_migration_pending: bool,
     #[serde(default = "default_gemini_quota_focus")]
     pub gemini_quota_focus: String,
+    #[serde(default = "default_theme")]
+    pub theme: String,
 }
 
 fn default_gemini_quota_focus() -> String {
     crate::recommendation::GEMINI_QUOTA_FOCUS_GEMINI.to_string()
+}
+
+fn default_theme() -> String {
+    crate::models::APP_THEME_DARK.to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -314,6 +320,7 @@ impl From<&AppSettings> for AppSettingsDto {
             privacy_mode: settings.privacy_mode,
             privacy_migration_pending: settings.privacy_migration_pending,
             gemini_quota_focus: settings.gemini_quota_focus.clone(),
+            theme: settings.theme.clone(),
         }
     }
 }
@@ -334,6 +341,7 @@ impl From<AppSettingsDto> for AppSettings {
             privacy_mode: settings.privacy_mode,
             privacy_migration_pending: settings.privacy_migration_pending,
             gemini_quota_focus: settings.gemini_quota_focus,
+            theme: settings.theme,
         }
     }
 }

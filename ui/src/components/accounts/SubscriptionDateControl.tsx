@@ -46,7 +46,7 @@ export function SubscriptionDateControl({
       {showDate && (
         <span
           className={`subscription-date-text text-[11px] font-normal tracking-normal ${
-            isExpired ? 'text-amber-400/80 font-medium' : 'text-ag-muted'
+            isExpired ? 'subscription-date-expired' : 'text-ag-muted'
           }`}
           title={dateText}
           dir="auto"

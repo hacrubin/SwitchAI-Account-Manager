@@ -13,7 +13,16 @@ import { useAppData } from './hooks/useAppData'
 import { isMac } from './utils/platform'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { usePrivacy } from './context/usePrivacy'
-import type { AccountProvider } from './types'
+import type { AccountProvider, AppTheme } from './types'
+import {
+  applyThemeToDocument,
+  getSystemTheme,
+  normalizeTheme,
+  readCachedTheme,
+  resolveTheme,
+  writeCachedTheme,
+  type ResolvedTheme
+} from './utils/theme'
 import { AppTitleBar } from './components/layout/AppTitleBar'
 import { StartupRecoveryGate } from './components/layout/StartupRecoveryGate'
 
@@ -61,6 +70,14 @@ function App() {
   const syncedProviderRef = useRef<AccountProvider | null>(null)
   const [privacyError, setPrivacyError] = useState<string | null>(null)
   const pendingPrivacyRef = useRef<boolean | null>(null)
+  const [cachedTheme, setCachedTheme] = useState<AppTheme>(() => readCachedTheme())
+  const [previewTheme, setPreviewTheme] = useState<AppTheme | null>(null)
+  const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme())
+  const persistedTheme = data?.appSettings?.theme !== undefined
+    ? normalizeTheme(data.appSettings.theme)
+    : cachedTheme
+  const effectiveTheme = previewTheme ?? persistedTheme
+  const resolvedTheme = resolveTheme(effectiveTheme, systemTheme)
 
   const enabledProviders = useMemo<AccountProvider[]>(() => {
     const list = data?.appSettings?.enabledProviders
@@ -146,6 +163,40 @@ function App() {
     }
   }, [privacyMode, setPrivacyMode, data, saveAppSettings])
 
+  useEffect(() => {
+    applyThemeToDocument(effectiveTheme)
+    if (effectiveTheme !== 'system' || typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return
+    }
+    const media = window.matchMedia('(prefers-color-scheme: light)')
+    const onChange = () => {
+      const nextSystem = getSystemTheme()
+      setSystemTheme(nextSystem)
+      applyThemeToDocument('system')
+    }
+    media.addEventListener('change', onChange)
+    return () => media.removeEventListener('change', onChange)
+  }, [effectiveTheme])
+
+  useEffect(() => {
+    if (data?.appSettings?.theme !== undefined) {
+      writeCachedTheme(normalizeTheme(data.appSettings.theme))
+    }
+  }, [data?.appSettings?.theme])
+
+  const handleToggleTheme = useCallback(() => {
+    const next: AppTheme = resolvedTheme === 'dark' ? 'light' : 'dark'
+    setPreviewTheme(null)
+    setCachedTheme(next)
+    writeCachedTheme(next)
+    if (data && normalizeTheme(data.appSettings.theme) !== next) {
+      void saveAppSettings({
+        ...data.appSettings,
+        theme: next
+      })
+    }
+  }, [resolvedTheme, data, saveAppSettings])
+
   const handleSelectProvider = useCallback(
     (provider: AccountProvider) => {
       setActiveProvider(provider)
@@ -188,9 +239,10 @@ function App() {
       'mod+1': () => handleSelectProvider('codex'),
       'mod+2': () => handleSelectProvider('gemini'),
       'mod+shift+p': () => handleTogglePrivacyMode(),
+      'mod+shift+t': () => handleToggleTheme(),
       'mod+w': () => void appWindow.close().catch(() => undefined)
     }),
-    [handleSelectProvider, handleTogglePrivacyMode]
+    [handleSelectProvider, handleTogglePrivacyMode, handleToggleTheme]
   )
   useKeyboardShortcuts(shortcuts, !isModalOpen)
 
@@ -220,8 +272,18 @@ function App() {
           <SettingsModal
             settings={data.appSettings}
             accounts={data.accounts}
-            onClose={() => setSettingsOpen(false)}
-            onSave={saveAppSettings}
+            onClose={() => {
+              setPreviewTheme(null)
+              setSettingsOpen(false)
+            }}
+            onPreviewTheme={setPreviewTheme}
+            onSave={async (nextSettings) => {
+              const nextTheme = normalizeTheme(nextSettings.theme)
+              setPreviewTheme(null)
+              setCachedTheme(nextTheme)
+              writeCachedTheme(nextTheme)
+              return saveAppSettings({ ...nextSettings, theme: nextTheme })
+            }}
             onRefreshStatus={autoRefresh.refreshStatus}
             appVersion={appVersion}
           />
@@ -240,30 +302,29 @@ function App() {
             gemini: data?.accounts.filter((a) => a.provider === 'gemini').length ?? 0
           }}
           privacyMode={privacyMode}
+          resolvedTheme={resolvedTheme}
           closeToTray={data?.appSettings.closeToTray}
           onSelectProvider={handleSelectProvider}
           onTogglePrivacyMode={handleTogglePrivacyMode}
+          onToggleTheme={handleToggleTheme}
           onOpenSettings={() => setSettingsOpen(true)}
         />
 
         <main id="main-content" className="app-main flex-1 min-h-0 overflow-auto px-6 py-5" tabIndex={-1}>
           <div className="max-w-[1720px] mx-auto h-full">
             {loading && !data && (
-              <div className="h-full min-h-[320px] rounded-2xl border border-ag-border bg-ag-card/40 backdrop-blur-sm shadow-ag flex flex-col items-center justify-center gap-4 text-ag-muted py-16" role="status" aria-live="polite">
-                <div className="relative flex items-center justify-center">
-                  <div className="w-12 h-12 rounded-xl bg-ag-surface/80 border border-ag-border/80 flex items-center justify-center shadow-lg">
-                    <img
-                      src={appLogo}
-              alt="SwitchAI"
-                      className="w-7 h-7 object-contain rounded-md"
-                      draggable={false}
-                    />
-                  </div>
-                  <div className="absolute -inset-1.5 rounded-2xl border border-blue-500/25 animate-pulse pointer-events-none" />
+              <div className="app-loading-card h-full min-h-[320px] flex flex-col items-center justify-center gap-3.5 text-ag-muted py-16" role="status" aria-live="polite">
+                <div className="w-11 h-11 rounded-lg bg-ag-surface border border-ag-border flex items-center justify-center">
+                  <img
+                    src={appLogo}
+                    alt="SwitchAI"
+                    className="w-6 h-6 object-contain rounded"
+                    draggable={false}
+                  />
                 </div>
                 <div className="flex items-center gap-2 text-ag-text">
-                  <Loader2 size={15} className="animate-spin text-blue-400" />
-              <span className="text-xs font-semibold tracking-tight">Loading SwitchAI accounts…</span>
+                  <Loader2 size={15} className="animate-spin status-text-primary" />
+                  <span className="text-xs font-semibold tracking-tight">Loading SwitchAI accounts…</span>
                 </div>
                 <p className="text-[11px] text-ag-muted">Checking authentication status and quota limits</p>
               </div>
@@ -280,7 +341,7 @@ function App() {
             {!loading && !data && error && (
               <div
                 ref={errorRef}
-                className="h-full rounded-2xl border border-red-500/40 bg-red-500/10 shadow-ag p-6 text-red-300"
+                className="app-error-card h-full p-6"
                 role="alert"
                 tabIndex={-1}
               >

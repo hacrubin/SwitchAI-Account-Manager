@@ -1,6 +1,10 @@
 use chrono::Utc;
 
 pub const APP_SCHEMA_VERSION: u32 = 12;
+pub const APP_THEME_LIGHT: &str = "light";
+pub const APP_THEME_DARK: &str = "dark";
+pub const APP_THEME_SYSTEM: &str = "system";
+pub const APP_THEME_VALUES: [&str; 3] = [APP_THEME_LIGHT, APP_THEME_DARK, APP_THEME_SYSTEM];
 
 fn default_limits_base_url() -> String {
     "https://chatgpt.com/backend-api".to_string()
@@ -186,6 +190,8 @@ pub struct AppSettings {
     pub privacy_migration_pending: bool,
     /// Which Antigravity model group the recommendation judges by.
     pub gemini_quota_focus: String,
+    /// UI color theme preference: "light", "dark", or "system".
+    pub theme: String,
 }
 
 impl AppSettings {
@@ -221,6 +227,7 @@ impl Default for AppSettings {
             privacy_mode: false,
             privacy_migration_pending: false,
             gemini_quota_focus: crate::recommendation::GEMINI_QUOTA_FOCUS_GEMINI.to_string(),
+            theme: APP_THEME_DARK.to_string(),
         }
     }
 }
@@ -326,6 +333,13 @@ impl AppSettings {
             };
         }
         self.gemini_switch_targets = normalized_targets;
+
+        let theme = self.theme.trim().to_ascii_lowercase();
+        self.theme = if APP_THEME_VALUES.contains(&theme.as_str()) {
+            theme
+        } else {
+            APP_THEME_DARK.to_string()
+        };
 
         self
     }
@@ -610,5 +624,29 @@ mod tests {
         }
         .normalized();
         assert!(!empty_targets.gemini_switch_targets.is_empty());
+    }
+
+    #[test]
+    fn app_settings_normalizes_theme() {
+        let light = AppSettings {
+            theme: " LIGHT ".to_string(),
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(light.theme, "light");
+
+        let system = AppSettings {
+            theme: "System".to_string(),
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(system.theme, "system");
+
+        let fallback = AppSettings {
+            theme: "neon".to_string(),
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(fallback.theme, "dark");
     }
 }

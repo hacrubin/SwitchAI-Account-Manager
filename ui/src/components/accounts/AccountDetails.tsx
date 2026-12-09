@@ -9,7 +9,6 @@ import {
   KeyRound,
   Loader2,
   RefreshCw,
-  Sparkles,
   UserCheck
 } from 'lucide-react'
 import type { Account, Recommendation } from '../../types'
@@ -199,11 +198,11 @@ export function AccountDetails({
               <button
                 type="button"
                 onClick={() => void copyEmail()}
-                className="inline-flex items-center justify-center w-6 h-6 rounded-md text-ag-muted hover:text-white hover:bg-white/[0.08] active:scale-90 transition-all cursor-pointer select-none"
+                className="account-detail-copy-inline"
                 title={copiedEmail ? 'Copied!' : 'Copy email'}
                 aria-label="Copy email"
               >
-                {copiedEmail ? <Check size={13} className="text-green-400" /> : <Copy size={13} />}
+                {copiedEmail ? <Check size={13} className="status-text-success" /> : <Copy size={13} />}
               </button>
             )}
             {isActive && (
@@ -216,7 +215,7 @@ export function AccountDetails({
                 className="account-detail-badge account-detail-badge-recommended"
                 title={recommendationTitle(recommendation)}
               >
-                <Sparkles size={12} aria-hidden="true" /> {recommendationLabel(recommendation)}
+                {recommendationLabel(recommendation)}
               </span>
             )}
           </div>
@@ -267,7 +266,7 @@ export function AccountDetails({
                 {status.tone === 'healthy' ? (
                   <CircleCheck size={15} aria-hidden="true" />
                 ) : status.tone === 'loading' ? (
-                  <Loader2 size={15} className="animate-spin text-blue-400" aria-hidden="true" />
+                  <Loader2 size={15} className="animate-spin status-text-primary" aria-hidden="true" />
                 ) : (
                   <CircleAlert size={15} aria-hidden="true" />
                 )}
@@ -369,10 +368,10 @@ export function AccountDetails({
                   <button
                     type="button"
                     onClick={() => void copyStatusMessage()}
-                    className="inline-flex items-center gap-1 text-[11px] text-ag-muted hover:text-white transition-colors cursor-pointer"
+                    className="account-detail-copy-status"
                     title={copiedStatus ? 'Copied!' : 'Copy error message'}
                   >
-                    {copiedStatus ? <Check size={12} className="text-green-400" /> : <Copy size={12} />}
+                    {copiedStatus ? <Check size={12} className="status-text-success" /> : <Copy size={12} />}
                     <span>{copiedStatus ? 'Copied' : 'Copy'}</span>
                   </button>
                 )}

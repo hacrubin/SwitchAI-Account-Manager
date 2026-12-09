@@ -161,6 +161,92 @@ pub fn account_label(account: &Account, privacy_mode: bool) -> String {
     }
 }
 
+fn account_plan_label(account: &Account) -> Option<String> {
+    match account.provider {
+        AccountProvider::Codex => crate::subscription::saved_plan_label(
+            account.subscription_plan.as_deref(),
+            account
+                .quota
+                .as_ref()
+                .and_then(|quota| quota.plan_type.as_deref()),
+        ),
+        AccountProvider::Gemini => account
+            .subscription_plan
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string),
+    }
+}
+
+fn short_workspace_label(account_id: Option<&str>, privacy_mode: bool) -> Option<String> {
+    let id = account_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?;
+    if privacy_mode {
+        return Some(mask_account_id(Some(id)));
+    }
+    let chars: Vec<char> = id.chars().collect();
+    if chars.len() <= 10 {
+        Some(id.to_string())
+    } else {
+        let prefix: String = chars[..4].iter().collect();
+        let suffix: String = chars[chars.len() - 4..].iter().collect();
+        Some(format!("{prefix}..{suffix}"))
+    }
+}
+
+pub fn account_label_in_context(
+    account: &Account,
+    peers: &[&Account],
+    privacy_mode: bool,
+) -> String {
+    let base = account_label(account, privacy_mode);
+    let Some(email) = account
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return base;
+    };
+
+    let same_email_peers: Vec<&Account> = peers
+        .iter()
+        .copied()
+        .filter(|peer| {
+            peer.id != account.id
+                && peer.provider == account.provider
+                && peer
+                    .email
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|peer_email| peer_email.eq_ignore_ascii_case(email))
+        })
+        .collect();
+
+    if same_email_peers.is_empty() {
+        return base;
+    }
+
+    let plan = account_plan_label(account);
+    let plan_collides = plan.as_deref().is_some_and(|current_plan| {
+        same_email_peers.iter().any(|peer| {
+            account_plan_label(peer)
+                .as_deref()
+                .is_some_and(|peer_plan| peer_plan.eq_ignore_ascii_case(current_plan))
+        })
+    });
+    let workspace = short_workspace_label(account.account_id.as_deref(), privacy_mode);
+
+    match (plan, workspace, plan_collides) {
+        (Some(plan), Some(workspace), true) => format!("{base} ({plan} - {workspace})"),
+        (Some(plan), _, _) => format!("{base} ({plan})"),
+        (None, Some(workspace), _) => format!("{base} ({workspace})"),
+        (None, None, _) => base,
+    }
+}
+
 pub fn remaining_percent(account: &Account, focus: QuotaFocus) -> Option<f64> {
     crate::recommendation::remaining_percent(account, focus)
 }
@@ -177,13 +263,24 @@ pub fn quota_suffix(account: &Account, focus: QuotaFocus) -> String {
 
 /// A tray line for one account. The account in use is shown by the menu's own
 /// check mark, so the text carries no symbols.
+#[cfg(test)]
 pub fn account_menu_label(
     account: &Account,
     focus: QuotaFocus,
     is_recommended: bool,
     privacy_mode: bool,
 ) -> String {
-    let name = account_label(account, privacy_mode);
+    account_menu_label_in_context(account, &[], focus, is_recommended, privacy_mode)
+}
+
+fn account_menu_label_in_context(
+    account: &Account,
+    peers: &[&Account],
+    focus: QuotaFocus,
+    is_recommended: bool,
+    privacy_mode: bool,
+) -> String {
+    let name = account_label_in_context(account, peers, privacy_mode);
     let best = if is_recommended {
         " · best right now"
     } else {
@@ -307,7 +404,7 @@ pub fn build_menu<R: Runtime>(app: &tauri::AppHandle<R>, data: &AppData) -> AppR
             if let Some((best, recommendation)) = &rec_codex {
                 let is_active = data.active_account_id.as_deref() == Some(best.id.as_str());
                 let quota_str = recommended_quota_text(recommendation);
-                let label = account_label(best, privacy_mode);
+                let label = account_label_in_context(best, &codex_accounts, privacy_mode);
 
                 let item = if is_active {
                     MenuItemBuilder::with_id(
@@ -349,7 +446,7 @@ pub fn build_menu<R: Runtime>(app: &tauri::AppHandle<R>, data: &AppData) -> AppR
             if let Some((best, recommendation)) = &rec_gemini {
                 let is_active = data.active_gemini_account_id.as_deref() == Some(best.id.as_str());
                 let quota_str = recommended_quota_text(recommendation);
-                let label = account_label(best, privacy_mode);
+                let label = account_label_in_context(best, &gemini_accounts, privacy_mode);
 
                 let item = if is_active {
                     MenuItemBuilder::with_id(
@@ -423,8 +520,9 @@ pub fn build_menu<R: Runtime>(app: &tauri::AppHandle<R>, data: &AppData) -> AppR
                     && rec_codex
                         .as_ref()
                         .is_some_and(|(item, _)| item.id == account.id);
-                let label = account_menu_label(
+                let label = account_menu_label_in_context(
                     account,
+                    &codex_accounts,
                     quota_focus(&data.app_settings, AccountProvider::Codex),
                     is_recommended && !is_active,
                     privacy_mode,
@@ -476,8 +574,9 @@ pub fn build_menu<R: Runtime>(app: &tauri::AppHandle<R>, data: &AppData) -> AppR
                     && rec_gemini
                         .as_ref()
                         .is_some_and(|(item, _)| item.id == account.id);
-                let label = account_menu_label(
+                let label = account_menu_label_in_context(
                     account,
+                    &gemini_accounts,
                     quota_focus(&data.app_settings, AccountProvider::Gemini),
                     is_recommended && !is_active,
                     privacy_mode,
@@ -531,22 +630,23 @@ pub fn tray_tooltip(data: &AppData) -> String {
         None
     };
     let privacy_mode = data.app_settings.privacy_mode;
+    let all_accounts: Vec<&Account> = data.accounts.iter().collect();
     match (rec_codex, rec_gemini) {
         (Some((c, rc)), Some((g, rg))) => format!(
             "SwitchAI — Codex: {} ({:.0}%) · Antigravity: {} ({:.0}%)",
-            account_label(c, privacy_mode),
+            account_label_in_context(c, &all_accounts, privacy_mode),
             rc.remaining,
-            account_label(g, privacy_mode),
+            account_label_in_context(g, &all_accounts, privacy_mode),
             rg.remaining
         ),
         (Some((c, rc)), None) => format!(
             "SwitchAI — [Codex] {} ({:.0}% left)",
-            account_label(c, privacy_mode),
+            account_label_in_context(c, &all_accounts, privacy_mode),
             rc.remaining
         ),
         (None, Some((g, rg))) => format!(
             "SwitchAI — [Antigravity] {} ({:.0}% left)",
-            account_label(g, privacy_mode),
+            account_label_in_context(g, &all_accounts, privacy_mode),
             rg.remaining
         ),
         (None, None) => "SwitchAI".to_string(),
@@ -1135,6 +1235,66 @@ mod tests {
             alerts[0]
                 .body
                 .contains("spare@test.com has quota again (100% left)")
+        );
+    }
+
+    #[test]
+    fn duplicate_email_workspaces_are_disambiguated_in_tray_labels() {
+        let mut plus = make_account(
+            "plus",
+            "alice@example.com",
+            AccountProvider::Codex,
+            Some(20.0),
+        );
+        plus.account_id = Some("ws-plus-11112222".to_string());
+        plus.subscription_plan = Some("Plus".to_string());
+
+        let mut team = make_account(
+            "team",
+            "alice@example.com",
+            AccountProvider::Codex,
+            Some(10.0),
+        );
+        team.account_id = Some("ws-team-33334444".to_string());
+        team.subscription_plan = Some("Team".to_string());
+
+        let mut bob_team =
+            make_account("bob", "bob@example.com", AccountProvider::Codex, Some(30.0));
+        bob_team.account_id = Some("ws-team-33334444".to_string());
+        bob_team.subscription_plan = Some("Team".to_string());
+
+        let peers = vec![&plus, &team, &bob_team];
+        assert_eq!(
+            account_label_in_context(&plus, &peers, false),
+            "alice@example.com (Plus)"
+        );
+        assert_eq!(
+            account_label_in_context(&team, &peers, false),
+            "alice@example.com (Team)"
+        );
+        // Unique email needs no plan suffix.
+        assert_eq!(
+            account_label_in_context(&bob_team, &peers, false),
+            "bob@example.com"
+        );
+
+        // Two Team workspaces under the same email also disambiguate with short workspace id.
+        let mut second_team = make_account(
+            "team-2",
+            "alice@example.com",
+            AccountProvider::Codex,
+            Some(40.0),
+        );
+        second_team.account_id = Some("ws-team-99990000".to_string());
+        second_team.subscription_plan = Some("Team".to_string());
+        let same_plan_peers = vec![&team, &second_team];
+        assert_eq!(
+            account_label_in_context(&team, &same_plan_peers, false),
+            "alice@example.com (Team - ws-t..4444)"
+        );
+        assert_eq!(
+            account_label_in_context(&second_team, &same_plan_peers, false),
+            "alice@example.com (Team - ws-t..0000)"
         );
     }
 }

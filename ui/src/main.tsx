@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { PrivacyProvider } from './context/PrivacyContext.tsx'
+import { applyThemeToDocument, readCachedTheme } from './utils/theme.ts'
+
+applyThemeToDocument(readCachedTheme())
 
 interface Props {
   children: ReactNode
@@ -37,34 +40,34 @@ class ErrorBoundary extends Component<Props, State> {
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: '#07090e',
-          color: '#f3f4f6',
+          backgroundColor: 'var(--ag-bg, #111214)',
+          color: 'rgb(var(--ag-text, 241 243 245))',
           padding: '24px',
           boxSizing: 'border-box',
-          fontFamily: 'system-ui, -apple-system, sans-serif'
+          fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
         }}>
           <div style={{
             maxWidth: '540px',
             width: '100%',
-            backgroundColor: '#0d1117',
-            border: '1px solid rgba(239, 68, 68, 0.4)',
-            borderRadius: '16px',
+            backgroundColor: 'rgb(var(--ag-card, 23 24 28))',
+            border: '1px solid var(--ag-danger-border, rgba(239, 68, 68, 0.35))',
+            borderRadius: '12px',
             padding: '24px',
-            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)'
+            boxShadow: 'var(--shadow-dialog, 0 16px 40px rgba(0, 0, 0, 0.35))'
           }}>
-            <h2 style={{ fontSize: '16px', fontWeight: 600, color: '#f87171', margin: '0 0 8px 0' }}>
+            <h2 style={{ fontSize: '16px', fontWeight: 600, color: 'var(--ag-danger-text, #ef4444)', margin: '0 0 8px 0' }}>
               Something went wrong
             </h2>
-            <p style={{ fontSize: '13px', color: '#9ca3af', margin: '0 0 16px 0', lineHeight: 1.5 }}>
+            <p style={{ fontSize: '13px', color: 'rgb(var(--ag-muted, 139 147 161))', margin: '0 0 16px 0', lineHeight: 1.5 }}>
               An unexpected error occurred while rendering the interface.
             </p>
             {this.state.error && (
               <pre style={{
                 fontSize: '11px',
-                backgroundColor: '#05070a',
+                backgroundColor: 'var(--ag-well-bg, rgba(0, 0, 0, 0.16))',
                 padding: '12px',
                 borderRadius: '8px',
-                color: '#fca5a5',
+                color: 'var(--ag-danger-text, #fca5a5)',
                 overflowX: 'auto',
                 marginBottom: '16px',
                 whiteSpace: 'pre-wrap',
@@ -76,11 +79,11 @@ class ErrorBoundary extends Component<Props, State> {
             <button
               onClick={() => window.location.reload()}
               style={{
-                backgroundColor: '#2563eb',
+                backgroundColor: 'rgb(var(--ag-primary, 37 99 235))',
                 color: '#ffffff',
                 border: 'none',
                 padding: '8px 16px',
-                borderRadius: '8px',
+                borderRadius: '6px',
                 fontSize: '13px',
                 fontWeight: 500,
                 cursor: 'pointer'

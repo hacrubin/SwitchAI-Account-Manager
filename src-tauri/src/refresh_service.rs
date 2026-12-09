@@ -949,20 +949,12 @@ pub(crate) fn matches_refresh_source(
     if account.provider != source_snapshot.provider {
         return false;
     }
-    source_snapshot
-        .account_id
-        .as_deref()
-        .filter(|value| !value.trim().is_empty())
-        .zip(account.account_id.as_deref())
-        .is_some_and(|(left, right)| left == right)
-        || source_snapshot
-            .email
-            .as_deref()
-            .filter(|value| !value.trim().is_empty())
-            .zip(account.email.as_deref())
-            .is_some_and(|(left, right)| left.eq_ignore_ascii_case(right))
-        || (!old_refresh_token.trim().is_empty()
-            && account.tokens.refresh_token == old_refresh_token)
+    crate::token_utils::codex_identity_matches(
+        source_snapshot.account_id.as_deref(),
+        source_snapshot.email.as_deref(),
+        account.account_id.as_deref(),
+        account.email.as_deref(),
+    ) || (!old_refresh_token.trim().is_empty() && account.tokens.refresh_token == old_refresh_token)
 }
 
 pub(crate) fn account_belongs_to_active_codex(account: &Account, active_account: &Account) -> bool {
@@ -984,16 +976,22 @@ pub(crate) fn refresh_gate_key(account: &Account, active_account: Option<&Accoun
     }
 
     let provider = account.provider.as_str();
-    if let Some(account_id) = account.account_id.as_deref().map(str::trim)
-        && !account_id.is_empty()
-    {
-        return format!("{provider}:account:{account_id}");
-    }
-
-    if let Some(email) = account.email.as_deref().map(str::trim)
-        && !email.is_empty()
-    {
-        return format!("{provider}:email:{}", email.to_ascii_lowercase());
+    let account_id = crate::token_utils::normalized_identity_field(account.account_id.as_deref());
+    let email = crate::token_utils::normalized_identity_field(account.email.as_deref());
+    match (account_id, email) {
+        (Some(account_id), Some(email)) => {
+            return format!(
+                "{provider}:account:{account_id}:email:{}",
+                email.to_ascii_lowercase()
+            );
+        }
+        (Some(account_id), None) => {
+            return format!("{provider}:account:{account_id}");
+        }
+        (None, Some(email)) => {
+            return format!("{provider}:email:{}", email.to_ascii_lowercase());
+        }
+        (None, None) => {}
     }
 
     if !account.tokens.refresh_token.trim().is_empty() {
@@ -1331,6 +1329,7 @@ mod tests {
         let source = account("source");
         let mut related = account("related");
         related.account_id = source.account_id.clone();
+        related.email = source.email.clone();
         assert!(matches_refresh_source(
             &related,
             &source,
@@ -1365,6 +1364,76 @@ mod tests {
     }
 
     #[test]
+    fn shared_team_workspace_and_multi_workspace_email_stay_isolated_during_refresh() {
+        let mut alice_plus = account("alice-plus");
+        alice_plus.account_id = Some("ws-plus".to_string());
+        alice_plus.email = Some("alice@example.com".to_string());
+
+        let mut alice_team = account("alice-team");
+        alice_team.account_id = Some("ws-team".to_string());
+        alice_team.email = Some("alice@example.com".to_string());
+
+        let mut bob_team = account("bob-team");
+        bob_team.account_id = Some("ws-team".to_string());
+        bob_team.email = Some("bob@example.com".to_string());
+
+        assert!(!matches_refresh_source(
+            &bob_team,
+            &alice_team,
+            &alice_team.tokens.refresh_token
+        ));
+        assert!(!matches_refresh_source(
+            &alice_plus,
+            &alice_team,
+            &alice_team.tokens.refresh_token
+        ));
+        assert!(!account_belongs_to_active_codex(&bob_team, &alice_team));
+        assert!(!account_belongs_to_active_codex(&alice_plus, &alice_team));
+        assert_ne!(
+            refresh_gate_key(&alice_team, None),
+            refresh_gate_key(&bob_team, None)
+        );
+        assert_ne!(
+            refresh_gate_key(&alice_team, None),
+            refresh_gate_key(&alice_plus, None)
+        );
+
+        let new_tokens = Tokens {
+            id_token: "new-id".to_string(),
+            access_token: "new-access".to_string(),
+            refresh_token: "new-refresh".to_string(),
+        };
+        let mut data = AppData {
+            accounts: vec![alice_plus.clone(), alice_team.clone(), bob_team.clone()],
+            active_account_id: Some("bob-team".to_string()),
+            ..AppData::default()
+        };
+        let current = data.clone();
+        sync_related_account_tokens(
+            &current,
+            &mut data,
+            "alice-team",
+            &alice_team,
+            &alice_team.tokens.refresh_token,
+            &new_tokens,
+            1_950_000_000,
+        );
+        assert_eq!(data.accounts[0].tokens.refresh_token, "refresh-alice-plus");
+        assert_eq!(data.accounts[2].tokens.refresh_token, "refresh-bob-team");
+        assert!(
+            active_auth_for_update(
+                &current,
+                &data,
+                "alice-team",
+                &alice_team,
+                &alice_team.tokens.refresh_token,
+                Some(&new_tokens),
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
     fn refresh_identity_never_crosses_provider_boundaries() {
         let source = account("source");
         let mut google = source.clone();
@@ -1388,6 +1457,7 @@ mod tests {
         let source = account("source");
         let mut related = account("related");
         related.account_id = source.account_id.clone();
+        related.email = source.email.clone();
         let unrelated = account("unrelated");
         let new_tokens = Tokens {
             id_token: "new-id".to_string(),
@@ -1424,6 +1494,7 @@ mod tests {
         let source = account("source");
         let mut related = account("related");
         related.account_id = source.account_id.clone();
+        related.email = source.email.clone();
         let unrelated = account("unrelated");
         let new_tokens = Tokens {
             id_token: "new-id".to_string(),
@@ -1663,6 +1734,7 @@ mod tests {
         let source = account("source");
         let mut related = account("related");
         related.account_id = source.account_id.clone();
+        related.email = source.email.clone();
         let mut data = AppData {
             accounts: vec![source.clone(), related.clone()],
             active_account_id: Some("related".to_string()),

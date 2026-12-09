@@ -1,17 +1,25 @@
 import { useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, Loader2, Settings, X } from 'lucide-react'
-import type { Account, AccountProvider, AppData, AppSettings, AutoRefreshStatus, GeminiQuotaFocus } from '../../types'
+import { ChevronDown, ChevronUp, Loader2, Monitor, Moon, Settings, Sun, X } from 'lucide-react'
+import type { Account, AccountProvider, AppData, AppSettings, AppTheme, AutoRefreshStatus, GeminiQuotaFocus } from '../../types'
 import { useDialogFocus } from '../../hooks/useDialogFocus'
 import { Switch } from '../common/Switch'
+import { normalizeTheme } from '../../utils/theme'
 
 type SettingsModalProps = {
   settings: AppSettings
   accounts?: Account[]
   onClose: () => void
+  onPreviewTheme?: (theme: AppTheme | null) => void
   onSave: (settings: AppSettings) => Promise<AppData | null>
   onRefreshStatus: () => Promise<AutoRefreshStatus>
   appVersion?: string | null
 }
+
+const themeOptions: Array<{ value: AppTheme; label: string }> = [
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+  { value: 'system', label: 'System' }
+]
 
 const geminiQuotaFocusOptions: Array<{ value: GeminiQuotaFocus; label: string; title: string }> = [
   { value: 'gemini', label: 'Gemini', title: 'Recommend by the Gemini models limits' },
@@ -31,6 +39,7 @@ export function SettingsModal({
   settings,
   accounts = [],
   onClose,
+  onPreviewTheme,
   onSave,
   onRefreshStatus,
   appVersion
@@ -38,7 +47,8 @@ export function SettingsModal({
   const [draft, setDraft] = useState<AppSettings>(() => ({
     ...settings,
     enabledProviders: settings.enabledProviders ?? ['codex', 'gemini'],
-    privacyMode: settings.privacyMode ?? false
+    privacyMode: settings.privacyMode ?? false,
+    theme: normalizeTheme(settings.theme)
   }))
   const [intervalText, setIntervalText] = useState(() => String(settings.autoRefreshIntervalMinutes ?? 15))
   const [busy, setBusy] = useState(false)
@@ -58,7 +68,8 @@ export function SettingsModal({
         autoRefreshIntervalMinutes: interval,
         skipUnsupportedRegionRefresh: draft.skipUnsupportedRegionRefresh ?? true,
         enabledProviders: draft.enabledProviders ?? ['codex', 'gemini'],
-        privacyMode: draft.privacyMode ?? false
+        privacyMode: draft.privacyMode ?? false,
+        theme: normalizeTheme(draft.theme)
       }
 
       await onSave(nextSettings)
@@ -106,6 +117,33 @@ export function SettingsModal({
         </div>
 
         <div className="settings-dialog-body">
+          {/* Appearance */}
+          <div className="settings-card">
+            <div className="settings-card-header settings-card-header-static">
+              <span className="settings-card-label">Appearance</span>
+              <div className="settings-quick-pills" role="group" aria-label="Color theme">
+                {themeOptions.map(({ value, label }) => {
+                  const Icon = value === 'light' ? Sun : value === 'dark' ? Moon : Monitor
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      className="settings-pill"
+                      aria-pressed={(draft.theme ?? 'dark') === value}
+                      onClick={() => {
+                        setDraft((prev) => ({ ...prev, theme: value }))
+                        onPreviewTheme?.(value)
+                      }}
+                    >
+                      <Icon size={12} aria-hidden="true" />
+                      {label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+
           {/* Auto Refresh */}
           <div className="settings-card">
             <div
@@ -223,10 +261,10 @@ export function SettingsModal({
 
           {/* AI Providers & Tabs */}
           <div className="settings-card">
-            <div className="settings-card-header">
+            <div className="settings-card-header settings-card-header-static">
               <span className="settings-card-label">Visible tabs</span>
             </div>
-            <div className="settings-card-content border-t border-white/[0.04] pt-1 mt-1 flex flex-col divide-y divide-white/[0.04]">
+            <div className="settings-provider-list">
               {/* ChatGPT Row */}
               {(() => {
                 const enabled = (draft.enabledProviders ?? ['codex', 'gemini']).includes('codex')
@@ -244,10 +282,8 @@ export function SettingsModal({
 
                 return (
                   <div
-                    className={`flex items-center justify-between py-2 px-2 -mx-2 rounded-lg select-none transition-all ${
-                      isOnly
-                        ? 'cursor-not-allowed opacity-60'
-                        : 'cursor-pointer hover:bg-white/[0.04] hover:text-white active:bg-white/[0.07]'
+                    className={`settings-provider-row ${
+                      isOnly ? 'settings-provider-row-disabled' : 'settings-provider-row-interactive'
                     }`}
                     onClick={toggle}
                     title={isOnly ? 'At least one provider tab must remain enabled' : undefined}
@@ -288,10 +324,8 @@ export function SettingsModal({
 
                 return (
                   <div
-                    className={`flex items-center justify-between py-2 px-2 -mx-2 rounded-lg select-none transition-all ${
-                      isOnly
-                        ? 'cursor-not-allowed opacity-60'
-                        : 'cursor-pointer hover:bg-white/[0.04] hover:text-white active:bg-white/[0.07]'
+                    className={`settings-provider-row ${
+                      isOnly ? 'settings-provider-row-disabled' : 'settings-provider-row-interactive'
                     }`}
                     onClick={toggle}
                     title={isOnly ? 'At least one provider tab must remain enabled' : undefined}
@@ -319,7 +353,7 @@ export function SettingsModal({
 
           {(draft.enabledProviders ?? ['codex', 'gemini']).includes('gemini') && (
             <div className="settings-card">
-              <div className="settings-card-header">
+              <div className="settings-card-header settings-card-header-static">
                 <span className="settings-card-label">Antigravity recommendation uses</span>
               </div>
               <div className="settings-card-content">

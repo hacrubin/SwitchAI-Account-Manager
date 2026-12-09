@@ -118,7 +118,7 @@ export function AccountContextMenu({
           onClick={() => void copyText('email', account.email)}
         >
           <div className="flex items-center gap-2">
-            {copiedKey === 'email' ? <Check size={14} className="text-green-400" /> : <Copy size={14} />}
+            {copiedKey === 'email' ? <Check size={14} className="status-text-success" /> : <Copy size={14} />}
             <span>{copiedKey === 'email' ? 'Email copied!' : 'Copy email'}</span>
           </div>
         </button>
@@ -132,7 +132,7 @@ export function AccountContextMenu({
           onClick={() => void copyText('id', account.accountId)}
         >
           <div className="flex items-center gap-2">
-            {copiedKey === 'id' ? <Check size={14} className="text-green-400" /> : <Copy size={14} />}
+            {copiedKey === 'id' ? <Check size={14} className="status-text-success" /> : <Copy size={14} />}
             <span>{copiedKey === 'id' ? 'ID copied!' : 'Copy account ID'}</span>
           </div>
         </button>

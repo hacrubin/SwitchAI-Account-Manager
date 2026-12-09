@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { FolderOpen, Loader2, RotateCcw, Sparkles } from 'lucide-react'
+import { FolderOpen, Loader2, RefreshCw, RotateCcw } from 'lucide-react'
 import type { RecoveryStatus } from '../../types'
 import { useDialogFocus } from '../../hooks/useDialogFocus'
 
@@ -75,7 +75,7 @@ export function RecoveryModal({
           >
             {busy === 'fresh'
               ? <Loader2 size={15} className="animate-spin" aria-hidden="true" />
-              : <Sparkles size={15} aria-hidden="true" />}
+              : <RefreshCw size={15} aria-hidden="true" />}
             Start fresh
           </button>
           <button

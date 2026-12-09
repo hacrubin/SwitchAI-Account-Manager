@@ -28,8 +28,7 @@
           "y": 18
         },
         "transparent": false,
-        "backgroundColor": "#07090e",
-        "theme": "Dark",
+        "backgroundColor": "#111214",
         "visible": true,
         "shadow": true
       }

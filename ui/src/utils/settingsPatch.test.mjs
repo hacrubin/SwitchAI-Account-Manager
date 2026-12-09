@@ -52,3 +52,12 @@ test('an unrelated settings save preserves tag memberships and preferences', () 
   assert.deepEqual(settingsPatch(previous, draft).accountTags, draft.accountTags)
 })
 
+test('theme changes are captured in settings patch without clobbering unrelated fields', () => {
+  const previous = { theme: 'dark', closeToTray: true }
+  const draft = { ...previous, theme: 'light' }
+  const patch = settingsPatch(previous, draft)
+  assert.deepEqual(patch, { theme: 'light' })
+  assert.deepEqual({ ...previous, ...patch }, { theme: 'light', closeToTray: true })
+  assert.deepEqual(settingsPatch(previous, { ...previous, theme: undefined }), {})
+})
+

@@ -157,10 +157,16 @@ struct PersistedAppSettings {
     privacy_mode: Option<bool>,
     #[serde(default = "default_gemini_quota_focus")]
     gemini_quota_focus: String,
+    #[serde(default = "default_theme")]
+    theme: String,
 }
 
 fn default_gemini_quota_focus() -> String {
     crate::recommendation::GEMINI_QUOTA_FOCUS_GEMINI.to_string()
+}
+
+fn default_theme() -> String {
+    crate::models::APP_THEME_DARK.to_string()
 }
 
 fn default_enabled_providers() -> Vec<String> {
@@ -292,6 +298,7 @@ impl From<&AppSettings> for PersistedAppSettings {
             enabled_providers: settings.enabled_providers.clone(),
             privacy_mode: (!settings.privacy_migration_pending).then_some(settings.privacy_mode),
             gemini_quota_focus: settings.gemini_quota_focus.clone(),
+            theme: settings.theme.clone(),
         }
     }
 }
@@ -312,6 +319,7 @@ impl From<PersistedAppSettings> for AppSettings {
             privacy_mode: settings.privacy_mode.unwrap_or(true),
             privacy_migration_pending: settings.privacy_mode.is_none(),
             gemini_quota_focus: settings.gemini_quota_focus,
+            theme: settings.theme,
         }
     }
 }
@@ -711,6 +719,7 @@ mod tests {
         assert!(!settings.close_to_tray);
         assert!(settings.privacy_mode);
         assert!(settings.privacy_migration_pending);
+        assert_eq!(settings.theme, "dark");
         let saved = serde_json::to_value(PersistedAppSettings::from(&settings)).unwrap();
         assert!(saved.get("autoCheckUpdates").is_none());
         assert!(saved.get("ignoredUpdateVersion").is_none());

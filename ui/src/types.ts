@@ -82,7 +82,10 @@ export type AppSettings = {
   privacyMode?: boolean
   privacyMigrationPending?: boolean
   geminiQuotaFocus?: GeminiQuotaFocus
+  theme?: AppTheme
 }
+
+export type AppTheme = 'light' | 'dark' | 'system'
 
 export type GeminiQuotaFocus = 'gemini' | 'claude_and_gpt' | 'both'
 

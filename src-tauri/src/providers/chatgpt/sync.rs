@@ -17,7 +17,7 @@ use crate::atomic_file::write_atomic;
 use crate::errors::{AppError, AppResult};
 use crate::models::{AccountProvider, AppData, TokenHealth, Tokens, now_ts};
 use crate::storage::commit_app_data;
-use crate::token_utils::{extract_account_id, extract_email};
+use crate::token_utils::{extract_account_id, extract_email, normalized_identity_field};
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -213,30 +213,88 @@ pub fn reconcile_codex_auth_from_snapshot(
         return data.active_account_id.take().is_some();
     };
 
-    let snapshot_account_id = snapshot
-        .account_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let matched_index = match snapshot_account_id {
-        Some(snapshot_account_id) => data.accounts.iter().position(|account| {
-            account.provider == AccountProvider::Codex
-                && account.account_id.as_deref().map(str::trim) == Some(snapshot_account_id)
-        }),
-        None => data.accounts.iter().position(|account| {
-            account.provider == AccountProvider::Codex
-                && account
-                    .email
-                    .as_deref()
-                    .zip(snapshot.email.as_deref())
-                    .is_some_and(|(left, right)| left.trim().eq_ignore_ascii_case(right.trim()))
-        }),
+    let snapshot_account_id = normalized_identity_field(snapshot.account_id.as_deref());
+    let snapshot_email = normalized_identity_field(snapshot.email.as_deref());
+    let matched_index = match (snapshot_account_id, snapshot_email) {
+        (Some(sid), Some(sem)) => data
+            .accounts
+            .iter()
+            .position(|account| {
+                account.provider == AccountProvider::Codex
+                    && normalized_identity_field(account.account_id.as_deref()) == Some(sid)
+                    && normalized_identity_field(account.email.as_deref())
+                        .is_some_and(|email| email.eq_ignore_ascii_case(sem))
+            })
+            .or_else(|| {
+                data.accounts.iter().position(|account| {
+                    account.provider == AccountProvider::Codex
+                        && normalized_identity_field(account.account_id.as_deref()) == Some(sid)
+                        && normalized_identity_field(account.email.as_deref()).is_none()
+                })
+            }),
+        (Some(sid), None) => {
+            let candidates: Vec<usize> = data
+                .accounts
+                .iter()
+                .enumerate()
+                .filter(|(_, account)| {
+                    account.provider == AccountProvider::Codex
+                        && normalized_identity_field(account.account_id.as_deref()) == Some(sid)
+                })
+                .map(|(index, _)| index)
+                .collect();
+            if candidates.len() == 1 {
+                Some(candidates[0])
+            } else {
+                candidates
+                    .iter()
+                    .copied()
+                    .find(|&index| {
+                        let tokens = &data.accounts[index].tokens;
+                        (!snapshot.tokens.refresh_token.is_empty()
+                            && tokens.refresh_token == snapshot.tokens.refresh_token)
+                            || (!snapshot.tokens.access_token.is_empty()
+                                && tokens.access_token == snapshot.tokens.access_token)
+                    })
+                    .or_else(|| {
+                        data.active_account_id.as_deref().and_then(|active_id| {
+                            candidates
+                                .into_iter()
+                                .find(|&index| data.accounts[index].id == active_id)
+                        })
+                    })
+            }
+        }
+        (None, Some(sem)) => data
+            .accounts
+            .iter()
+            .position(|account| {
+                account.provider == AccountProvider::Codex
+                    && normalized_identity_field(account.account_id.as_deref()).is_none()
+                    && normalized_identity_field(account.email.as_deref())
+                        .is_some_and(|email| email.eq_ignore_ascii_case(sem))
+            })
+            .or_else(|| {
+                let matches: Vec<usize> = data
+                    .accounts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, account)| {
+                        account.provider == AccountProvider::Codex
+                            && normalized_identity_field(account.email.as_deref())
+                                .is_some_and(|email| email.eq_ignore_ascii_case(sem))
+                    })
+                    .map(|(index, _)| index)
+                    .collect();
+                (matches.len() == 1).then_some(matches[0])
+            }),
+        (None, None) => None,
     };
 
     let Some(index) = matched_index else {
-        // An unknown external account_id or email means the manager must not keep a
-        // different account selected.
-        if (snapshot_account_id.is_some() || snapshot.email.is_some())
+        // An unknown external (account_id, email) pair means the manager must
+        // not keep a different account selected.
+        if (snapshot_account_id.is_some() || snapshot_email.is_some())
             && data.active_account_id.is_some()
         {
             data.active_account_id = None;
@@ -628,7 +686,7 @@ mod tests {
     }
 
     #[test]
-    fn reconcile_detects_manual_switch_by_exact_account_id() {
+    fn reconcile_detects_manual_switch_by_exact_workspace_and_member() {
         let mut data = AppData {
             accounts: vec![
                 account("one", Some("id-one"), Some("one@example.com"), 100),
@@ -640,13 +698,63 @@ mod tests {
 
         let changed = reconcile_codex_auth_from_snapshot(
             &mut data,
-            Some(&snapshot(Some("id-two"), Some("one@example.com"), 200)),
+            Some(&snapshot(Some("id-two"), Some("two@example.com"), 200)),
         );
 
         assert!(changed);
         assert_eq!(data.active_account_id.as_deref(), Some("two"));
         assert_eq!(data.accounts[1].tokens.access_token, "snapshot-access");
         assert_eq!(data.accounts[0].tokens.access_token, "access-one");
+
+        // A different member in the same Team workspace must not hijack `two`.
+        let hijacked = reconcile_codex_auth_from_snapshot(
+            &mut data,
+            Some(&snapshot(Some("id-two"), Some("one@example.com"), 300)),
+        );
+        assert!(hijacked);
+        assert_eq!(data.active_account_id, None);
+        assert_eq!(data.accounts[1].tokens.access_token, "snapshot-access");
+        assert_eq!(data.accounts[1].tokens_updated_at, Some(200));
+    }
+
+    #[test]
+    fn reconcile_distinguishes_same_team_members_and_same_email_workspaces() {
+        let mut data = AppData {
+            accounts: vec![
+                account(
+                    "alice-plus",
+                    Some("ws-plus"),
+                    Some("alice@example.com"),
+                    100,
+                ),
+                account(
+                    "alice-team",
+                    Some("ws-team"),
+                    Some("alice@example.com"),
+                    100,
+                ),
+                account("bob-team", Some("ws-team"), Some("bob@example.com"), 100),
+            ],
+            active_account_id: Some("alice-plus".to_string()),
+            ..AppData::default()
+        };
+
+        assert!(reconcile_codex_auth_from_snapshot(
+            &mut data,
+            Some(&snapshot(Some("ws-team"), Some("bob@example.com"), 200)),
+        ));
+        assert_eq!(data.active_account_id.as_deref(), Some("bob-team"));
+        assert_eq!(data.accounts[0].tokens.access_token, "access-alice-plus");
+        assert_eq!(data.accounts[1].tokens.access_token, "access-alice-team");
+        assert_eq!(data.accounts[2].tokens.access_token, "snapshot-access");
+
+        assert!(reconcile_codex_auth_from_snapshot(
+            &mut data,
+            Some(&snapshot(Some("ws-team"), Some("ALICE@example.com"), 250)),
+        ));
+        assert_eq!(data.active_account_id.as_deref(), Some("alice-team"));
+        assert_eq!(data.accounts[1].tokens.access_token, "snapshot-access");
+        assert_eq!(data.accounts[0].tokens.access_token, "access-alice-plus");
     }
 
     #[test]

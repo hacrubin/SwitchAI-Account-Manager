@@ -1,8 +1,9 @@
 import { memo, useEffect, useState } from 'react'
-import { Eye, EyeOff, Maximize2, Minimize2, Minus, Settings, X } from 'lucide-react'
+import { Eye, EyeOff, Maximize2, Minimize2, Minus, Moon, Settings, Sun, X } from 'lucide-react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import appLogo from '../../assets/app-icon.png'
 import type { AccountProvider } from '../../types'
+import type { ResolvedTheme } from '../../utils/theme'
 
 const appWindow = getCurrentWindow()
 
@@ -12,9 +13,11 @@ export type AppTitleBarProps = {
   activeProvider: AccountProvider
   accountCounts: { codex: number; gemini: number }
   privacyMode: boolean
+  resolvedTheme: ResolvedTheme
   closeToTray?: boolean
   onSelectProvider: (provider: AccountProvider) => void
   onTogglePrivacyMode: () => void
+  onToggleTheme: () => void
   onOpenSettings: () => void
 }
 
@@ -24,9 +27,11 @@ export const AppTitleBar = memo(function AppTitleBar({
   activeProvider,
   accountCounts,
   privacyMode,
+  resolvedTheme,
   closeToTray = false,
   onSelectProvider,
   onTogglePrivacyMode,
+  onToggleTheme,
   onOpenSettings
 }: AppTitleBarProps) {
   const [isMaximized, setIsMaximized] = useState(false)
@@ -176,6 +181,29 @@ export const AppTitleBar = memo(function AppTitleBar({
         >
           {privacyMode ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
           <span className="header-icon-btn-label">{privacyMode ? 'Emails hidden' : 'Hide emails'}</span>
+        </button>
+
+        <button
+          type="button"
+          className="header-icon-btn mr-1"
+          onClick={onToggleTheme}
+          title={
+            resolvedTheme === 'dark'
+              ? isMac
+                ? 'Switch to light theme (⇧⌘T)'
+                : 'Switch to light theme (Ctrl+Shift+T)'
+              : isMac
+                ? 'Switch to dark theme (⇧⌘T)'
+                : 'Switch to dark theme (Ctrl+Shift+T)'
+          }
+          aria-label={resolvedTheme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        >
+          {resolvedTheme === 'dark' ? (
+            <Sun size={14} aria-hidden="true" />
+          ) : (
+            <Moon size={14} aria-hidden="true" />
+          )}
+          <span className="header-icon-btn-label">{resolvedTheme === 'dark' ? 'Light' : 'Dark'}</span>
         </button>
 
         <button
