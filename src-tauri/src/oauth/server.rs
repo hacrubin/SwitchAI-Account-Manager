@@ -527,7 +527,11 @@ mod tests {
 
     #[test]
     fn callback_bind_failure_is_reported_synchronously() {
-        let occupied = TcpListener::bind(CALLBACK_ADDR).expect("occupy callback port");
+        // A running SwitchAI instance may already be listening on this port.
+        let occupied = TcpListener::bind(CALLBACK_ADDR);
+        if let Err(error) = &occupied {
+            assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+        }
 
         let error = bind_callback_listener().expect_err("bind must fail fast");
 

@@ -27,6 +27,8 @@ pub struct AntigravityAuthSnapshot {
     // Kept only in memory so a failed transaction can restore the exact blob
     // Antigravity wrote, including fields newer app versions may add.
     raw_credential_blob: Option<Vec<u8>>,
+    #[cfg(target_os = "windows")]
+    slot: WindowsSlot,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -34,6 +36,11 @@ struct AntigravityTokenPayload {
     token: AntigravityTokenDetails,
     #[serde(default)]
     auth_method: Option<String>,
+    // Hints for the client, never a source of account identity on import.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    unified: Option<bool>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    id_token_email: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -126,7 +133,7 @@ mod win_cred {
         };
 
         unsafe {
-            let _ = CredDeleteW(target_wide.as_ptr(), CRED_TYPE_GENERIC, 0);
+            // CredWriteW replaces an existing entry. A failed write must not sign the user out.
             if CredWriteW(&credential, 0) == 0 {
                 return Err(format!(
                     "Could not update the Antigravity Windows credential (error {})",
@@ -151,6 +158,75 @@ mod win_cred {
         }
         Ok(())
     }
+}
+
+#[cfg(target_os = "windows")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowsSlot {
+    Legacy,
+    Unified,
+}
+
+#[cfg(target_os = "windows")]
+impl WindowsSlot {
+    fn target(self) -> &'static str {
+        match self {
+            Self::Legacy => ANTIGRAVITY_TARGET_NAME,
+            Self::Unified => "gemini:antigravity-unified",
+        }
+    }
+
+    fn user(self) -> &'static str {
+        match self {
+            Self::Legacy => ANTIGRAVITY_USER_NAME,
+            Self::Unified => "antigravity-unified",
+        }
+    }
+
+    fn parse(self, raw: Option<Vec<u8>>) -> AppResult<Option<AntigravityAuthSnapshot>> {
+        let Some(bytes) = raw else { return Ok(None) };
+        let mut snapshot = parse_antigravity_payload(&decode_credential_blob(bytes.clone())?)?;
+        snapshot.raw_credential_blob = Some(bytes);
+        snapshot.slot = self;
+        Ok(Some(snapshot))
+    }
+
+    fn payload(self, tokens: &Tokens, expires_at: i64, email: Option<&str>) -> AppResult<Vec<u8>> {
+        serialize_antigravity_payload(tokens, expires_at, self == Self::Unified, email)
+    }
+
+    fn write(self, payload: &[u8]) -> AppResult<()> {
+        win_cred::write_generic_credential(self.target(), self.user(), payload)
+            .map_err(AppError::msg)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn select_windows_session(
+    marked: bool,
+    mut read: impl FnMut(&str) -> Result<Option<Vec<u8>>, String>,
+) -> AppResult<(WindowsSlot, Option<Vec<u8>>)> {
+    let unified = read(WindowsSlot::Unified.target()).map_err(AppError::msg)?;
+    // The marker survives sign-out. Falling back then would revive a stale login.
+    if marked || unified.is_some() {
+        return Ok((WindowsSlot::Unified, unified));
+    }
+    let legacy = read(WindowsSlot::Legacy.target()).map_err(AppError::msg)?;
+    Ok((WindowsSlot::Legacy, legacy))
+}
+
+#[cfg(target_os = "windows")]
+fn windows_session() -> AppResult<(WindowsSlot, Option<Vec<u8>>)> {
+    let marked = dirs::home_dir()
+        .ok_or_else(|| AppError::msg("Cannot determine user home directory"))?
+        .join(".gemini")
+        .join("antigravity-unified-session")
+        .try_exists()
+        .map_err(|source| AppError::Io {
+            context: "Could not check Antigravity unified sign-in",
+            source,
+        })?;
+    select_windows_session(marked, win_cred::read_generic_credential)
 }
 
 fn decode_credential_blob(bytes: Vec<u8>) -> AppResult<String> {
@@ -227,10 +303,17 @@ fn parse_antigravity_payload(text: &str) -> AppResult<AntigravityAuthSnapshot> {
         },
         expires_at: parse_expiry(payload.token.expiry.as_deref()),
         raw_credential_blob: None,
+        #[cfg(target_os = "windows")]
+        slot: WindowsSlot::Legacy,
     })
 }
 
-fn serialize_antigravity_payload(tokens: &Tokens, expires_at: i64) -> AppResult<Vec<u8>> {
+fn serialize_antigravity_payload(
+    tokens: &Tokens,
+    expires_at: i64,
+    unified: bool,
+    account_email: Option<&str>,
+) -> AppResult<Vec<u8>> {
     if tokens.access_token.trim().is_empty() || tokens.refresh_token.trim().is_empty() {
         return Err(AppError::msg(
             "Antigravity requires both an access token and a refresh token",
@@ -239,6 +322,23 @@ fn serialize_antigravity_payload(tokens: &Tokens, expires_at: i64) -> AppResult<
     let expiry = DateTime::<Utc>::from_timestamp(expires_at, 0)
         .ok_or_else(|| AppError::msg("Antigravity token expiry is outside the supported range"))?
         .to_rfc3339_opts(SecondsFormat::Micros, true);
+    // The unified session stores an email hint. Never carry identity fields
+    // across from the previous account or duplicate a full JWT in the small Windows blob.
+    let id_token_email = if unified {
+        let saved = crate::token_utils::normalized_identity_field(account_email);
+        let claim = crate::token_utils::extract_email(&tokens.id_token);
+        let claim = crate::token_utils::normalized_identity_field(claim.as_deref());
+        if let Some((saved, claim)) = saved.zip(claim)
+            && !saved.eq_ignore_ascii_case(claim)
+        {
+            return Err(AppError::msg(
+                "Google account identity mismatch. Sign in again before switching.",
+            ));
+        }
+        saved.or(claim).map(str::to_owned)
+    } else {
+        None
+    };
     let payload = AntigravityTokenPayload {
         token: AntigravityTokenDetails {
             access_token: tokens.access_token.clone(),
@@ -247,6 +347,8 @@ fn serialize_antigravity_payload(tokens: &Tokens, expires_at: i64) -> AppResult<
             expiry: Some(expiry),
         },
         auth_method: Some("consumer".to_string()),
+        unified: unified.then_some(true),
+        id_token_email,
     };
     let bytes = serde_json::to_vec(&payload).map_err(|source| AppError::Json {
         context: "Failed to serialize Antigravity credential",
@@ -269,19 +371,8 @@ fn macos_keyring_entry() -> AppResult<keyring::Entry> {
 pub fn read_antigravity_auth() -> AppResult<Option<AntigravityAuthSnapshot>> {
     #[cfg(target_os = "windows")]
     {
-        match win_cred::read_generic_credential(ANTIGRAVITY_TARGET_NAME) {
-            Ok(Some(bytes)) => {
-                let raw_credential_blob = bytes.clone();
-                decode_credential_blob(bytes)
-                    .and_then(|text| parse_antigravity_payload(&text))
-                    .map(|mut snapshot| {
-                        snapshot.raw_credential_blob = Some(raw_credential_blob);
-                        Some(snapshot)
-                    })
-            }
-            Ok(None) => Ok(None),
-            Err(error) => Err(AppError::msg(error)),
-        }
+        let (slot, raw) = windows_session()?;
+        slot.parse(raw)
     }
     #[cfg(target_os = "macos")]
     {
@@ -309,15 +400,23 @@ pub fn read_antigravity_auth() -> AppResult<Option<AntigravityAuthSnapshot>> {
 }
 
 pub fn write_antigravity_auth(tokens: &Tokens, expires_at: i64) -> AppResult<()> {
+    write_antigravity_auth_with_email(tokens, expires_at, None)
+}
+
+fn write_antigravity_auth_with_email(
+    tokens: &Tokens,
+    expires_at: i64,
+    email: Option<&str>,
+) -> AppResult<()> {
     #[cfg(target_os = "windows")]
     {
-        let payload = serialize_antigravity_payload(tokens, expires_at)?;
-        win_cred::write_generic_credential(ANTIGRAVITY_TARGET_NAME, ANTIGRAVITY_USER_NAME, &payload)
-            .map_err(AppError::msg)
+        let (slot, _) = windows_session()?;
+        let payload = slot.payload(tokens, expires_at, email)?;
+        slot.write(&payload)
     }
     #[cfg(target_os = "macos")]
     {
-        let payload = serialize_antigravity_payload(tokens, expires_at)?;
+        let payload = serialize_antigravity_payload(tokens, expires_at, false, email)?;
         let entry = macos_keyring_entry()?;
         let text = String::from_utf8(payload).map_err(|error| {
             AppError::msg(format!("Antigravity payload is not valid UTF-8: {error}"))
@@ -330,7 +429,7 @@ pub fn write_antigravity_auth(tokens: &Tokens, expires_at: i64) -> AppResult<()>
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
-        let _ = (tokens, expires_at);
+        let _ = (tokens, expires_at, email);
         Err(AppError::msg(
             "Antigravity account switching is currently supported only on Windows and macOS",
         ))
@@ -346,13 +445,14 @@ pub fn write_antigravity_account_auth(account: &Account) -> AppResult<()> {
     let expires_at = account.token_expires_at.ok_or_else(|| {
         AppError::msg("Google token expiry is unknown. Refresh or re-login before switching.")
     })?;
-    write_antigravity_auth(&account.tokens, expires_at)
+    write_antigravity_auth_with_email(&account.tokens, expires_at, account.email.as_deref())
 }
 
 pub fn clear_antigravity_auth() -> AppResult<()> {
     #[cfg(target_os = "windows")]
     {
-        win_cred::delete_generic_credential(ANTIGRAVITY_TARGET_NAME).map_err(AppError::msg)
+        let (slot, _) = windows_session()?;
+        win_cred::delete_generic_credential(slot.target()).map_err(AppError::msg)
     }
     #[cfg(target_os = "macos")]
     {
@@ -377,12 +477,7 @@ pub fn restore_antigravity_auth(snapshot: Option<&AntigravityAuthSnapshot>) -> A
         Some(snapshot) => {
             #[cfg(target_os = "windows")]
             if let Some(raw) = snapshot.raw_credential_blob.as_deref() {
-                return win_cred::write_generic_credential(
-                    ANTIGRAVITY_TARGET_NAME,
-                    ANTIGRAVITY_USER_NAME,
-                    raw,
-                )
-                .map_err(AppError::msg);
+                return snapshot.slot.write(raw);
             }
             #[cfg(target_os = "macos")]
             if let Some(raw) = snapshot.raw_credential_blob.as_deref() {
@@ -1063,11 +1158,126 @@ mod tests {
             access_token: "access".to_string(),
             refresh_token: "refresh".to_string(),
         };
-        let bytes = serialize_antigravity_payload(&tokens, 1_900_000_000).expect("serialize");
+        let bytes =
+            serialize_antigravity_payload(&tokens, 1_900_000_000, false, None).expect("serialize");
         let value: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
         assert_eq!(value["auth_method"], "consumer");
+        assert!(value.get("unified").is_none());
+        assert!(value.get("id_token_email").is_none());
         assert_eq!(value["token"]["token_type"], "Bearer");
         assert_eq!(value["token"]["expiry"], "2030-03-17T17:46:40.000000Z");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_switch_updates_the_session_the_client_reads() {
+        let old = br#"{"token":{"access_token":"old"},"unified":true,"future_field":42}"#;
+        let mut store = std::collections::HashMap::from([
+            (
+                "gemini:antigravity",
+                br#"{"token":{"access_token":"legacy"}}"#.to_vec(),
+            ),
+            ("gemini:antigravity-unified", old.to_vec()),
+        ]);
+        let (slot, raw) =
+            select_windows_session(true, |name| Ok(store.get(name).cloned())).unwrap();
+        let before = slot.parse(raw).unwrap().unwrap();
+        assert_eq!(before.tokens.access_token, "old");
+        assert_eq!(slot.user(), "antigravity-unified");
+        let selected = Tokens {
+            access_token: "new".into(),
+            refresh_token: "renew".into(),
+            id_token: String::new(),
+        };
+        let payload = slot
+            .payload(&selected, 1_900_000_000, Some("new@example.invalid"))
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(json["unified"], true);
+        assert_eq!(json["id_token_email"], "new@example.invalid");
+        assert!(json.get("future_field").is_none());
+        store.insert(slot.target(), payload);
+        let (active, raw) =
+            select_windows_session(true, |name| Ok(store.get(name).cloned())).unwrap();
+        let current = active.parse(raw).unwrap().unwrap();
+        assert!(current.tokens == selected);
+        assert_eq!(current.expires_at, Some(1_900_000_000));
+        assert!(!antigravity_auth_unchanged(
+            Some(&before),
+            Some(&current),
+            &account_for_auth("old", &before)
+        ));
+        // A failed state commit must restore the exact original bytes to the same slot.
+        store.insert(before.slot.target(), before.raw_credential_blob.unwrap());
+        assert_eq!(store["gemini:antigravity-unified"], old);
+        assert_eq!(
+            store["gemini:antigravity"],
+            br#"{"token":{"access_token":"legacy"}}"#
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_marked_sign_out_does_not_restore_a_stale_legacy_login() {
+        let (slot, raw) = select_windows_session(true, |name| {
+            assert_eq!(name, "gemini:antigravity-unified");
+            Ok(None)
+        })
+        .unwrap();
+        assert_eq!(slot, WindowsSlot::Unified);
+        assert!(slot.parse(raw).unwrap().is_none());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_uses_existing_unified_record_even_without_marker() {
+        let (slot, raw) = select_windows_session(false, |name| {
+            assert_eq!(name, "gemini:antigravity-unified");
+            Ok(Some(b"invalid".to_vec()))
+        })
+        .unwrap();
+        assert_eq!(slot, WindowsSlot::Unified);
+        assert!(slot.parse(raw).is_err());
+        assert!(select_windows_session(false, |_| Err("unavailable".into())).is_err());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_legacy_and_first_login_keep_the_original_target() {
+        for legacy in [None, Some(b"legacy".to_vec())] {
+            let (slot, raw) = select_windows_session(false, |name| match name {
+                "gemini:antigravity-unified" => Ok(None),
+                "gemini:antigravity" => Ok(legacy.clone()),
+                _ => panic!("unexpected credential target"),
+            })
+            .unwrap();
+            assert_eq!(slot, WindowsSlot::Legacy);
+            assert_eq!(slot.user(), "antigravity");
+            assert_eq!(raw, legacy);
+        }
+    }
+
+    #[test]
+    fn unified_payload_checks_identity_and_size_before_writing() {
+        let claim = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(br#"{"email":"new@example.invalid"}"#);
+        let mut tokens = Tokens {
+            access_token: "test".into(),
+            refresh_token: "renew".into(),
+            id_token: format!("test.{claim}.test"),
+        };
+        let make = |tokens: &Tokens, email: Option<&str>| {
+            serialize_antigravity_payload(tokens, 1_900_000_000, true, email)
+        };
+        let payload = make(&tokens, None).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(json["id_token_email"], "new@example.invalid");
+        assert!(json.get("id_token").is_none());
+        assert!(make(&tokens, Some(" NEW@example.invalid ")).is_ok());
+        let err = make(&tokens, Some("old@example.invalid")).unwrap_err();
+        assert!(!err.user_message().contains('@'));
+        tokens.access_token = "x".repeat(MAX_WINDOWS_CREDENTIAL_BLOB_BYTES);
+        assert!(make(&tokens, None).is_err());
     }
 
     #[test]

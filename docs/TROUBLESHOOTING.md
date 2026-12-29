@@ -54,6 +54,13 @@ For Antigravity, also check the **Switch account in** options and make sure the
 app you use is selected. If the message says that the Google token expiry is
 unknown, refresh or re-login to that account before switching.
 
+On Windows, SwitchAI uses the unified Antigravity session when the unified
+credential or the `~/.gemini/antigravity-unified-session` marker exists. Older
+installations keep using the legacy credential. After a switch, check the
+email and plan in Antigravity settings. If the unified session is signed out,
+sign in to Antigravity again or select a saved account in SwitchAI. Do not
+delete the marker or copy credentials between entries.
+
 ## SwitchAI cannot load its saved data
 
 The recovery screen offers three actions:
